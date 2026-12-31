@@ -10,14 +10,14 @@
 # Ablauf angelehnt an github.com/vigyanbytes/niyantrak-keys, kein Code übernommen.
 set -euo pipefail
 
-usage='Aufruf: ssh-key-rotate -key <neuer Key> [-server <Datei oder IP,IP,...>]
+usage='Aufruf: ssh-key-rotate.sh -key <neuer Key> [-server <Datei oder IP,IP,...>]
 
   -key     Pfad zum neuen Key, mit oder ohne .pub. Gibt es ihn nicht, wird er auf Wunsch erzeugt.
   -server  CSV-Datei, eine Zeile je Server: IP oder user@IP zuerst, weitere Spalten sind egal.
            Oder die IPs direkt, mit Komma getrennt.
            Ohne Angabe: alle Server aus ~/.ssh/config, die den bisherigen Key nutzen.
 
-Beispiel: ssh-key-rotate -key ~/.ssh/neu.pub -server ~/server.csv'
+Beispiel: ssh-key-rotate.sh -key ~/.ssh/neu.pub -server ~/server.csv'
 
 die() { echo "$*" >&2; exit 1; }
 # Ein "~/..." in Anführungszeichen löst die Shell nicht selbst auf.

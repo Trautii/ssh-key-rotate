@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Testet ssh-key-rotate gegen drei lokale Wegwerf-sshd in einem Temp-Home, das echte ~/.ssh bleibt unberührt.
+# Testet ssh-key-rotate.sh gegen drei lokale Wegwerf-sshd in einem Temp-Home, das echte ~/.ssh bleibt unberührt.
 # 127.0.0.1 und .2 stehen in der Config, .3 nur in der CSV-Datei.
 set -euo pipefail
-script=$(dirname "$(realpath "$0")")/ssh-key-rotate
+script=$(dirname "$(realpath "$0")")/ssh-key-rotate.sh
 t=$(mktemp -d)
 trap 'kill $(cat "$t"/*.pid) "$SSH_AGENT_PID" 2>/dev/null; rm -rf "$t"' EXIT
 export HOME=$t/home XDG_RUNTIME_DIR=$t SSH_ASKPASS=$t/askpass SSH_ASKPASS_REQUIRE=force
