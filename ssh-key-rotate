@@ -41,10 +41,16 @@ trap 'rm -rf "$tmp"' EXIT
 
 setting() { ssh -F "$1" -G "$2" 2>/dev/null | sed -n "s/^$3 //p"; } # Config-Datei, Server, Einstellung
 
+target() { echo "$(setting "$tmp/new" "$1" user)@$(setting "$tmp/new" "$1" hostname):$(setting "$tmp/new" "$1" port)"; }
+
 # Config-Kopie, in der nur dieser Key gilt: So gelingt ein Test nie versehentlich mit dem anderen.
 config_for() { sed "s#^\([[:space:]]*IdentityFile[[:space:]]\+\)$current[[:space:]]*\$#\1$2#I" ~/.ssh/config >"$tmp/$1"; }
 
-login() { ssh -F "$tmp/$1" -o BatchMode=yes -o ConnectTimeout=8 -o LogLevel=ERROR "${@:2}"; }
+# Weder andere Keys im Agent noch eine schon offene, geteilte Verbindung dürfen einen Login ermöglichen.
+login() {
+  ssh -F "$tmp/$1" -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -o ControlMaster=no -o ControlPath=none \
+    -o BatchMode=yes -o ConnectTimeout=8 -o LogLevel=ERROR "${@:2}"
+}
 
 use_keys() {
   config_for old "$1"
@@ -129,14 +135,14 @@ else
 fi
 [ ${#hosts[@]} -gt 0 ] || die "Keine Server gefunden."
 
-names=' '
+targets=' '
 for h in "${hosts[@]}"; do
   [[ $h =~ ^[A-Za-z0-9_][A-Za-z0-9_.:@-]*$ ]] || die "Weder Datei noch gültiger Server: $h"
   [ "$(setting "$tmp/new" "$h" identityfile)" = "$key" ] || die "$h nutzt laut ~/.ssh/config einen anderen Key als $current."
-  names+="$(setting "$tmp/new" "$h" hostname) "
+  targets+="$(target "$h") "
 done
 for h in "${in_config[@]}"; do
-  [[ $names == *" $(setting "$tmp/new" "$h" hostname) "* ]] ||
+  [[ $targets == *" $(target "$h") "* ]] ||
     die "$h nutzt laut ~/.ssh/config auch den bisherigen Key, fehlt aber in der Liste. Der Key wird am Ende gelöscht, also dort ergänzen."
 done
 

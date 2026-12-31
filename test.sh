@@ -115,4 +115,19 @@ newkey "$s/vier" test@example
 if rotate n -key "$s/vier"; then fail "muss bei n abbrechen"; fi
 says 'ok      zwei'; says 'ok      127.0.0.1'; ! grep -qE 'github|127.0.0.3' "$t/out" || fail "falsche Server"
 ok "ohne -server: Server aus der Config"
+
+cp "$s/config" "$t/config.gut"
+printf 'Host anderer-port\n    HostName 127.0.0.1\n    Port 1\n' | cat - "$t/config.gut" >"$s/config"
+if rotate j -key "$s/vier" -server 127.0.0.1,127.0.0.2; then fail "Server auf anderem Port übersehen"; fi
+says 'anderer-port nutzt.*fehlt aber'
+ok "gleiche IP, anderer Port: fehlt in der Liste und wird erkannt"
+
+# Server 3 liest eine andere Datei: Der neue Key wird eingetragen, funktioniert dort aber nicht.
+down 3; sed -i "s#^AuthorizedKeysFile.*#AuthorizedKeysFile $t/3/extra#" "$t/3.conf"; cp "$s/drei.pub" "$t/3/extra"; up 3
+for variante in 's/IdentitiesOnly yes/IdentitiesOnly no/' "s#IdentitiesOnly yes#&\n    ControlMaster auto\n    ControlPath $t/cm-%C\n    ControlPersist 3#"; do
+  sed "$variante" "$t/config.gut" >"$s/config"
+  if rotate j -key "$s/vier" -server 127.0.0.1,127.0.0.2,127.0.0.3; then fail "neuer Key geht auf 3 nicht"; fi
+  says 'FEHLER  127.0.0.3'; [ -e "$s/drei" ] && has 1 "$s/drei.pub" || fail "alter Key muss bleiben: $variante"
+done
+ok "Login-Test gelingt nicht über den Agent oder eine geteilte Verbindung"
 echo "Alle Tests bestanden."
