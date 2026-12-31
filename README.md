@@ -135,6 +135,16 @@ Login nur mit /home/you/.ssh/yubi1.pub testen
   berühren: web-2  ok
 ```
 
+After the rotation, a normal `ssh` login asks for the PIN and then waits for your touch **without saying so**. Touch the YubiKey right after you enter the PIN. If you miss it, you get this:
+
+```console
+C_Sign failed: 257
+...
+WARNING: UNPROTECTED PRIVATE KEY FILE!
+```
+
+The warning about file permissions is only a side effect. The `.pub` files are fine as they are, so just try again and touch the YubiKey.
+
 Removing the old key needs no touch. `~/.ssh/config` gets one `IdentityFile` line per key and a `PKCS11Provider` line, so `ssh` can use whichever YubiKey is plugged in. The script unloads the YubiKey from the agent when it stops. If it stops after the old key has been renamed, running it again doesn't need a YubiKey.
 
 ## When something goes wrong
@@ -156,8 +166,7 @@ Removing the old key needs no touch. `~/.ssh/config` gets one `IdentityFile` lin
 - Keys you use for GitHub or other services aren't rotated.
 - Once your current key is on a YubiKey, the script can't rotate it again. If you lose a YubiKey, remove its line from `authorized_keys` on each server yourself, and its `IdentityFile` line from `~/.ssh/config`.
 - New keys are ECDSA P-384. If you want another type, create the key yourself and pass it with `-key`.
-- So far the script has only been tested on local throwaway servers. It hasn't done a rotation on production servers yet, so keep one SSH session open the first time.
-- The YubiKey part has only been tested with simulated cards, never with a real YubiKey.
+- Besides the local tests, the script has done one real rotation so far, to a YubiKey 4 and a YubiKey 5. Keep one SSH session open the first time.
 
 ## Tests
 
