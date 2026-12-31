@@ -10,6 +10,22 @@ s=$HOME/.ssh; mkdir -p "$s" "$HOME/.config" "$t"/{1,2,3}/.ssh
 printf '#!/bin/sh\necho testtest\n' >"$SSH_ASKPASS"; chmod +x "$SSH_ASKPASS"
 eval "$(ssh-agent -a "$t/ssh-agent.socket")" >/dev/null
 port=$((20000 + RANDOM % 20000))
+# YubiKey-Fälle: Die Bibliothek gibt es erst dort, und ein ssh-add-Ersatz spielt die Karten. -s lädt den Test-Key der
+# Karte, die laut $t/folge gerade steckt, -e entfernt die Karten-Keys. Ein echter YubiKey wird nie angesprochen.
+export PKCS11_PROVIDER=$t/ykcs11.so
+mkdir "$t/bin" "$t/karte"; : >"$t/folge"
+cat >"$t/bin/ssh-add" <<EOF
+#!/bin/sh
+case \$1 in
+  -s)
+    karte=\$(head -n1 "$t/folge"); sed -i 1d "$t/folge"
+    [ -n "\$karte" ] || { echo "keine Karte" >&2; exit 1; }
+    exec $(command -v ssh-add) -q "$t/karte/\$karte" ;;
+  -e) $(command -v ssh-add) -qd "$t/karte/1" "$t/karte/2" 2>/dev/null; exit 0 ;;
+  *) exec $(command -v ssh-add) "\$@" ;;
+esac
+EOF
+chmod +x "$t/bin/ssh-add"; export PATH=$t/bin:$PATH
 
 newkey() { ssh-keygen -q -t ecdsa -b 384 -N testtest -C "$2" -f "$1"; }
 ssh-keygen -q -t ed25519 -N '' -f "$t/hostkey"
@@ -130,4 +146,112 @@ for variante in 's/IdentitiesOnly yes/IdentitiesOnly no/' "s#IdentitiesOnly yes#
   says 'FEHLER  127.0.0.3'; [ -e "$s/drei" ] && has 1 "$s/drei.pub" || fail "alter Key muss bleiben: $variante"
 done
 ok "Login-Test gelingt nicht über den Agent oder eine geteilte Verbindung"
+
+# Ab hier: mehrere neue Keys und YubiKey-Keys. Ausgangslage je Fall (frisch): "drei" ist der aktuelle Key.
+down 3; sed -i "s#^AuthorizedKeysFile.*#AuthorizedKeysFile $t/3/.ssh/authorized_keys $t/3/extra#" "$t/3.conf"; up 3
+: >"$t/ykcs11.so"
+for n in 1 2; do
+  ssh-keygen -q -t ecdsa -b 384 -N '' -C 'Public key for PIV Authentication' -f "$t/karte/$n"
+  cp "$t/karte/$n.pub" "$s/yubi$n.pub"
+done
+cp "$s/drei" "$s/drei.pub" "$t/"
+sed 's#^\([[:space:]]*\)IdentityFile ~/.ssh/drei$#\1IdentityFile ~/.ssh/yubi1.pub\n\1IdentityFile ~/.ssh/yubi2.pub\n\1PKCS11Provider '"$t/ykcs11.so#" \
+  "$t/config.gut" >"$t/config.yubi"
+frisch() {
+  rm -f "$s"/*.old "$s"/*.old.pub
+  cp "$t/drei" "$t/drei.pub" "$s/"
+  cp "$t/config.gut" "$s/config"
+  echo 'sshkey=~/.ssh/drei' >"$HOME/.config/konsolesshconfig"
+  for n in 1 2 3; do cat "$t/fremd.pub" "$t/drei.pub" >"$t/$n/.ssh/authorized_keys"; rm -f "$t/$n/extra"; done
+  : >"$t/folge"
+}
+yubi() { rotate "$1" -key '~/.ssh/yubi1.pub,~/.ssh/yubi2.pub' -server 127.0.0.1,127.0.0.2,127.0.0.3; } # Tilde auch nach dem Komma
+ohne_karte() {
+  local l n
+  l=$(ssh-add -L || true)
+  for n in 1 2; do [[ $l != *"$(cut -d' ' -f2 "$t/karte/$n.pub")"* ]] || fail "Karten-Key $n noch im Agent"; done
+}
+unveraendert() { # alter Key überall noch da, lokal nichts umgestellt
+  cmp -s "$s/config" "$t/config.gut" && cmp -s "$s/drei.pub" "$t/drei.pub" && [ -e "$s/drei" ] && [ ! -e "$s/yubi1.old" ] || fail "lokal geändert"
+  for n in 1 2 3; do has $n "$t/drei.pub" || fail "alter Key fehlt auf $n"; done
+  ohne_karte
+}
+ende() { # beide neuen und der fremde Key auf jedem Server, der alte weg, Config umgestellt, nichts übrig
+  for n in 1 2 3; do
+    has $n "$s/yubi1.pub" && has $n "$s/yubi2.pub" && has $n "$t/fremd.pub" && ! has $n "$t/drei.pub" || fail "authorized_keys auf $n"
+    [ "$(wc -l <"$t/$n/.ssh/authorized_keys")" = 3 ] || fail "Zeilenzahl auf $n"
+  done
+  diff "$t/config.yubi" "$s/config" || fail "Config"
+  grep -qx 'sshkey=~/.ssh/yubi1.pub' "$HOME/.config/konsolesshconfig" || fail "Konsole"
+  [ ! -e "$s/drei" ] && [ ! -e "$s/drei.pub" ] && [ ! -e "$s/yubi1.old" ] && [ ! -e "$s/yubi1.old.pub" ] || fail "alte Dateien"
+  ohne_karte
+}
+
+# Fall 1: untaugliche .pub
+frisch
+cp "$s/yubi1.pub" "$s/doppelt.pub"; : >"$s/leer.pub"; cat "$s/yubi1.pub" "$s/yubi2.pub" >"$s/beide.pub"
+for fall in 'doppelt:enthalten denselben Key' 'leer:nicht genau einen öffentlichen' 'beide:nicht genau einen öffentlichen'; do
+  if rotate j -key "$s/yubi1.pub,$s/${fall%%:*}.pub" -server 127.0.0.1,127.0.0.2,127.0.0.3; then fail "${fall%%:*}.pub angenommen"; fi
+  says "${fall#*:}"; unveraendert
+  for n in 1 2 3; do ! has $n "$s/yubi1.pub" || fail "zu früh eingetragen"; done
+done
+ok "derselbe Key doppelt, leere oder mehrzeilige .pub: Abbruch ohne Änderung"
+
+# Fall 2: zweite Karte kommt nie
+frisch; echo 1 >"$t/folge"
+if yubi ''; then fail "ohne zweite Karte"; fi
+says 'berühren: 127.0.0.3  ok'; ! grep -q 'falsche YubiKey' "$t/out" || fail "EOF muss abbrechen"; unveraendert
+ok "zweite Karte nie eingesteckt: alter Key bleibt, kein Karten-Key im Agent"
+
+# Fall 3: Server 2 nimmt den zweiten Key nicht an
+frisch; printf '1\n2\n' >"$t/folge"
+cat "$t/drei.pub" "$s/yubi1.pub" >"$t/2/nur"
+cp "$t/2.conf" "$t/2.conf.vorher"; down 2; sed -i "s#^AuthorizedKeysFile.*#AuthorizedKeysFile $t/2/nur#" "$t/2.conf"; up 2
+if yubi '\n\nj'; then fail "2 nimmt den zweiten Key nicht an"; fi
+says 'berühren: 127.0.0.2  FEHLER'; [ "$(grep -c 'berühren: 127.0.0.3  ok' "$t/out")" = 2 ] || fail "3 nach FEHLER nicht getestet"
+unveraendert
+down 2; cp "$t/2.conf.vorher" "$t/2.conf"; up 2
+ok "ein Server nimmt den zweiten Key nicht an: FEHLER dort, alter Key und Config bleiben"
+
+# Fall 4: falsche Karte zuerst, dann bis zum Ende
+frisch; printf '2\n1\n2\n' >"$t/folge"
+yubi '\n\n\nj' || fail "Rotation auf zwei YubiKeys"
+[ "$(grep -c 'falsche YubiKey' "$t/out")" = 1 ] || fail "falsche Karte nicht gemeldet"
+says "$(ssh-keygen -lf "$s/yubi1.pub" | cut -d' ' -f2)"; says "$(ssh-keygen -lf "$s/yubi2.pub" | cut -d' ' -f2)"
+! grep -q 'Passphrase sichern' "$t/out" || fail "YubiKey-Keys haben keine Datei zum Sichern"
+ende
+ok "falsche Karte: neue Frage, dann beide YubiKey-Keys überall und der alte weg"
+
+# Fall 5: Abbruch nach dem Umschalten, Fortsetzen ohne Karte (leere folge: jedes Laden würde scheitern)
+frisch; printf '1\n2\n' >"$t/folge"; cp "$t/drei.pub" "$t/2/extra"
+if yubi '\n\nj'; then fail "2 akzeptiert den alten Key noch"; fi
+says 'noch akzeptiert'; [ -e "$s/yubi1.old" ] || fail "alter Key muss lokal bleiben"
+diff "$t/config.yubi" "$s/config" || fail "Config"; ohne_karte
+rm "$t/2/extra"
+# Fehlt inzwischen einer der neuen Keys auf einem Server, bleibt der alte dort stehen.
+cat "$t/fremd.pub" "$t/drei.pub" "$s/yubi1.pub" >"$t/2/.ssh/authorized_keys"
+if yubi ''; then fail "zweiter neuer Key fehlt auf 2"; fi
+says 'FEHLER  127.0.0.2'; has 2 "$t/drei.pub" || fail "alter Key ausgetragen, obwohl ein neuer fehlt"
+cat "$s/yubi2.pub" >>"$t/2/.ssh/authorized_keys"
+yubi '' || fail "Fortsetzen ohne Karte"
+ende
+ok "Fortsetzen ohne YubiKey, Config-Zeilen nicht doppelt"
+
+# Fall 6: baut auf dem Endzustand von Fall 5 auf
+if yubi ''; then fail "schon umgestellt"; fi; says 'schon der aktuelle Key'
+sed -i '/yubi2/d' "$s/config" # jetzt ist allein ein YubiKey-Key der aktuelle
+newkey "$s/acht" test@example
+if rotate j -key "$s/acht" -server 127.0.0.1,127.0.0.2,127.0.0.3; then fail "alter YubiKey-Key ersetzt"; fi; says 'liegt auf einem YubiKey'
+for n in 1 2 3; do ! has $n "$s/acht.pub" || fail "zu früh eingetragen"; done
+ok "noch einmal: schon aktuell; ein YubiKey-Key als alter Key wird abgelehnt"
+
+# Fall 7: zwei Datei-Keys, einer wird erzeugt
+frisch
+newkey "$s/sechs" test@example
+rotate 'j\nj' -key '~/.ssh/sechs,~/.ssh/sieben.pub' -server 127.0.0.1,127.0.0.2,127.0.0.3 || fail "zwei Datei-Keys"
+for n in 1 2 3; do has $n "$s/sechs.pub" && has $n "$s/sieben.pub" && ! has $n "$t/drei.pub" || fail "authorized_keys auf $n"; done
+diff <(sed 's#^\([[:space:]]*\)IdentityFile ~/.ssh/drei$#\1IdentityFile ~/.ssh/sechs\n\1IdentityFile ~/.ssh/sieben#' "$t/config.gut") \
+  "$s/config" || fail "Config"
+[ "$(grep -c 'Passphrase sichern' "$t/out")" = 2 ] || fail "Hinweis je Datei-Key"
+ok "zwei Datei-Keys per Komma-Liste: beide eingetragen und in der Config, kein PKCS11Provider"
 echo "Alle Tests bestanden."
