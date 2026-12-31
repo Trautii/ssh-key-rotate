@@ -46,10 +46,8 @@ Some distributions put the agent socket somewhere else. In that case, change `Id
 
 ## Usage
 
-| Option | Value |
-|---|---|
-| `-key` | Path to the new key, with or without `.pub`. If it doesn't exist, the script offers to create it. |
-| `-server` | A CSV file, or addresses separated by commas: `192.0.2.10,192.0.2.11`. Leave it out to use every server in `~/.ssh/config` that has the current key. |
+- **`-key`** is the path to the new key, with or without `.pub`. If it doesn't exist, the script offers to create it.
+- **`-server`** is a CSV file, or addresses separated by commas like `192.0.2.10,192.0.2.11`. Leave it out to use every server in `~/.ssh/config` that has the current key.
 
 Only the first column of the CSV file counts. The others are for your own notes:
 
